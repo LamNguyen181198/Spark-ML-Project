@@ -4,3 +4,4 @@ checkpoints
 cleaned_data
 sentiment140
 trained_model/*
+review.csv

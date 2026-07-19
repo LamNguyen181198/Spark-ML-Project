@@ -18,7 +18,10 @@ Usage:
 
 import argparse
 import csv
+import os
+import shutil
 import sys
+from pathlib import Path
 
 from pyspark.sql import SparkSession
 from pyspark.ml import PipelineModel
@@ -31,14 +34,40 @@ import pandas as pd
 MODEL_PATH = "./trained_model/spark_pipeline"
 
 
+def _resolve_python_executable() -> str:
+    """Choose a valid Python executable for Spark workers.
+
+    On Windows, if PYSPARK_PYTHON isn't set explicitly, Spark can end up
+    invoking the Microsoft Store 'python' redirect stub instead of the real
+    interpreter -- that stub does nothing, so the worker never connects back
+    and Spark hangs then times out. Pin it explicitly instead.
+    """
+    candidates = [
+        sys.executable,
+        os.environ.get("PYSPARK_PYTHON"),
+        shutil.which("python"),
+        shutil.which("py"),
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return str(Path(candidate).resolve())
+    return "python"
+
+
+_python_exec = _resolve_python_executable()
+os.environ["PYSPARK_PYTHON"] = _python_exec
+os.environ["PYSPARK_DRIVER_PYTHON"] = _python_exec
+
+
 def capture(query: str, limit: int, out_path: str, english_only: bool, exclude_video_ads: bool):
     posts = list(fetch_bluesky(
         query=query, limit=limit,
         english_only=english_only, exclude_video_ads=exclude_video_ads,
     ))
     if not posts:
-        print("No posts returned for that query. Try a broader or different query.")
-        return
+        print(f"ERROR: No posts returned for query '{query}'. No CSV was written.")
+        print("Try a broader query, a different topic, or check --no-english-only / --include-video-ads.")
+        sys.exit(1)
 
     texts = pd.Series([p["text"] for p in posts])
     cleaned = clean_text(texts)
@@ -75,6 +104,16 @@ def capture(query: str, limit: int, out_path: str, english_only: bool, exclude_v
 
 
 def score(csv_path: str):
+    if not os.path.exists(csv_path):
+        print(f"ERROR: '{csv_path}' doesn't exist.")
+        print("Did the capture step finish successfully? It should have printed")
+        print(f"  'Wrote N rows to {csv_path}' when done.")
+        print("If it printed 'No posts returned' instead, no file was created --")
+        print("rerun capture with a broader/different --query.")
+        print("Also double check you're running --score from the same folder")
+        print("you ran the capture step from.")
+        sys.exit(1)
+
     df = pd.read_csv(csv_path)
     labeled = df[df["manual_label"].isin(["positive", "negative"])].copy()
 
@@ -126,7 +165,14 @@ def build_parser():
 if __name__ == "__main__":
     args = build_parser().parse_args()
 
-    if args.score:
+    if args.score and args.query:
+        print("ERROR: --query and --score can't be used together.")
+        print("These are two separate steps, run one at a time:")
+        print(f'  1) python capture_and_label.py --query "{args.query}" --out review.csv')
+        print("     (wait for 'Wrote N rows to review.csv', then fill in manual_label by hand)")
+        print("  2) python capture_and_label.py --score review.csv")
+        sys.exit(1)
+    elif args.score:
         score(args.score)
     elif args.query:
         capture(
