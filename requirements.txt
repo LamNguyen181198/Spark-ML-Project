@@ -1,0 +1,11 @@
+pyspark==3.5.5
+scikit-learn==1.7.1
+joblib==1.5.1
+pandas==2.2.1
+pyarrow==17.0.0
+matplotlib==3.9.2
+seaborn==0.13.2
+kagglehub==0.3.13
+winutils==1.1.2
+kafka-python==2.0.2
+requests==2.32.3
